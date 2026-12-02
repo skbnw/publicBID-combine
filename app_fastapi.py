@@ -257,44 +257,155 @@ def search_results(params: dict[str, str]) -> tuple[dict[str, Any], list[dict[st
     return summary, rows
 
 
+PORTAL_LINK_HELP = (
+    "『外部』を押すと調達案件番号をコピーして調達ポータルの検索画面を新しいタブで開きます。"
+    "調達ポータル側の『調達案件番号』欄に貼り付けて検索してください"
+    "（公開期間が終了した過去の落札実績は、調達ポータル側の検索に表示されない場合があります）。"
+)
+
+PAGE_SCRIPT = """
+<script>
+(function () {
+  var toastTimer = null;
+
+  function fallbackCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "0";
+    area.style.left = "-9999px";
+    document.body.appendChild(area);
+    area.focus();
+    area.select();
+    var ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (err) {
+      ok = false;
+    }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        if (!fallbackCopy(text)) {
+          return Promise.reject(new Error("copy failed"));
+        }
+      });
+    }
+    return fallbackCopy(text) ? Promise.resolve() : Promise.reject(new Error("copy failed"));
+  }
+
+  function showToast(message) {
+    var toast = document.getElementById("copy-toast");
+    if (!toast) {
+      return;
+    }
+    toast.textContent = message;
+    toast.classList.add("is-visible");
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+    }
+    toastTimer = setTimeout(function () {
+      toast.classList.remove("is-visible");
+    }, 5000);
+  }
+
+  function copyProcurementItemNo(itemNo) {
+    if (!itemNo) {
+      return;
+    }
+    copyText(itemNo).then(function () {
+      showToast("調達案件番号 " + itemNo + " をコピーしました。調達ポータルの『調達案件番号』欄に貼り付けて検索できます");
+    }).catch(function () {
+      showToast("コピーできませんでした。調達案件番号 " + itemNo + " を手動でコピーしてください");
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest("a.js-portal-link");
+    if (link) {
+      copyProcurementItemNo(link.getAttribute("data-item-no") || "");
+      return;
+    }
+    var button = event.target.closest("button.js-copy-item-no");
+    if (button) {
+      event.preventDefault();
+      copyProcurementItemNo(button.getAttribute("data-item-no") || "");
+    }
+  });
+})();
+</script>
+"""
+
+
 def layout(content: str) -> str:
-    return f"""<!doctype html>
+    page = """<!doctype html>
 <html lang="ja">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{APP_TITLE}</title>
+  <title>__APP_TITLE__</title>
   <style>
-    body {{ font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; color: #17202a; background: #f6f8fb; }}
-    header {{ background: #14213d; color: white; padding: 24px 32px; }}
-    main {{ padding: 24px 32px 48px; max-width: 1280px; margin: 0 auto; }}
-    .card {{ background: white; border: 1px solid #d9e2ec; border-radius: 12px; padding: 20px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }}
-    .grid {{ display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)); gap: 16px; }}
-    label {{ display: block; font-weight: 700; margin-bottom: 6px; }}
-    input, select {{ box-sizing: border-box; width: 100%; padding: 9px 10px; border: 1px solid #bcccdc; border-radius: 8px; font-size: 15px; background: white; }}
-    button, .button {{ display: inline-block; background: #1d4ed8; color: white; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 700; text-decoration: none; cursor: pointer; }}
-    .muted {{ color: #62748e; }}
-    .metrics {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }}
-    .metric {{ background: #eef4ff; border-radius: 10px; padding: 14px; }}
-    .metric div:first-child {{ color: #486581; font-size: 13px; }}
-    .metric div:last-child {{ font-size: 22px; font-weight: 800; margin-top: 4px; }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 14px; }}
-    th, td {{ border-bottom: 1px solid #e5eaf0; text-align: left; padding: 9px 8px; vertical-align: top; }}
-    th {{ background: #f0f4f8; position: sticky; top: 0; }}
-    .table-wrap {{ overflow-x: auto; }}
-    footer {{ color: #62748e; font-size: 13px; padding: 20px 32px 40px; max-width: 1280px; margin: 0 auto; }}
-    @media (max-width: 860px) {{ .grid, .metrics {{ grid-template-columns: 1fr; }} main, header {{ padding-left: 16px; padding-right: 16px; }} }}
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 0; color: #17202a; background: #f6f8fb; }
+    header { background: #14213d; color: white; padding: 24px 32px; }
+    main { padding: 24px 32px 48px; max-width: 1280px; margin: 0 auto; }
+    .card { background: white; border: 1px solid #d9e2ec; border-radius: 12px; padding: 20px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)); gap: 16px; }
+    label { display: block; font-weight: 700; margin-bottom: 6px; }
+    input, select { box-sizing: border-box; width: 100%; padding: 9px 10px; border: 1px solid #bcccdc; border-radius: 8px; font-size: 15px; background: white; }
+    button, .button { display: inline-block; background: #1d4ed8; color: white; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 700; text-decoration: none; cursor: pointer; }
+    .muted { color: #62748e; }
+    .notice { background: #f8fafc; border: 1px solid #d9e2ec; border-radius: 8px; padding: 12px 14px; margin: 0 0 14px; font-size: 14px; line-height: 1.65; color: #334e68; }
+    .metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+    .metric { background: #eef4ff; border-radius: 10px; padding: 14px; }
+    .metric div:first-child { color: #486581; font-size: 13px; }
+    .metric div:last-child { font-size: 22px; font-weight: 800; margin-top: 4px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom: 1px solid #e5eaf0; text-align: left; padding: 9px 8px; vertical-align: top; }
+    th { background: #f0f4f8; position: sticky; top: 0; }
+    .table-wrap { overflow-x: auto; }
+    .item-no { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    button.copy-btn { background: #fff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 600; line-height: 1.4; }
+    button.copy-btn:hover { background: #eff6ff; }
+    .toast { position: fixed; right: 20px; bottom: 20px; z-index: 1000; background: #14213d; color: #fff; padding: 12px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.2); max-width: min(420px, calc(100vw - 32px)); font-size: 14px; line-height: 1.55; opacity: 0; transform: translateY(8px); pointer-events: none; transition: opacity .2s ease, transform .2s ease; }
+    .toast.is-visible { opacity: 1; transform: translateY(0); }
+    footer { color: #62748e; font-size: 13px; padding: 20px 32px 40px; max-width: 1280px; margin: 0 auto; }
+    @media (max-width: 860px) { .grid, .metrics { grid-template-columns: 1fr; } main, header { padding-left: 16px; padding-right: 16px; } }
   </style>
 </head>
 <body>
 <header>
-  <h1>{APP_TITLE}</h1>
+  <h1>__APP_TITLE__</h1>
   <div>出典：調達ポータル（<a href="https://www.p-portal.go.jp/" style="color:inherit">https://www.p-portal.go.jp/</a>）の落札実績オープンデータを加工して作成</div>
 </header>
-<main>{content}</main>
+<main>__CONTENT__</main>
 <footer>© 2026 Government Procurement Search β project. 出典：調達ポータル（https://www.p-portal.go.jp/）を加工して作成（政府標準利用規約 第2.0版に準拠）。コンサル判定タグ・正規化社名等は本サイトが付与したもので、国が作成したものではありません。本サイトは非公式の研究用試作版です。</footer>
+<div id="copy-toast" class="toast" role="status" aria-live="polite"></div>
+__PAGE_SCRIPT__
 </body>
 </html>"""
+    return (
+        page.replace("__APP_TITLE__", escape(APP_TITLE))
+        .replace("__CONTENT__", content)
+        .replace("__PAGE_SCRIPT__", PAGE_SCRIPT)
+    )
+
+
+def item_no_cell(record_id: Any) -> str:
+    item_no = str(record_id or "").strip()
+    if not item_no:
+        return "<td></td>"
+    safe = escape(item_no)
+    return (
+        '<td><span class="item-no">'
+        f"<span>{safe}</span>"
+        f'<button type="button" class="copy-btn js-copy-item-no" data-item-no="{safe}" title="調達案件番号をコピー">コピー</button>'
+        "</span></td>"
+    )
 
 
 def render_table(rows: list[dict[str, Any]]) -> str:
@@ -303,9 +414,12 @@ def render_table(rows: list[dict[str, Any]]) -> str:
     body = []
     for row in rows:
         award_amount = f"{int(row.get('award_amount_yen') or 0):,}"
+        item_no = str(row.get("record_id") or "").strip()
+        safe_item_no = escape(item_no)
         body.append(
             "<tr>"
-            f'<td><a href="{portal_url(row["record_id"])}" target="_blank" rel="noopener">外部</a></td>'
+            f'<td><a class="js-portal-link" href="{portal_url(row["record_id"])}" target="_blank" rel="noopener" data-item-no="{safe_item_no}">外部</a></td>'
+            f"{item_no_cell(item_no)}"
             f"<td>{escape(str(row.get('fiscal_year') or ''))}</td>"
             f"<td>{escape(str(row.get('contract_date') or ''))}</td>"
             f"<td>{escape(str(row.get('procurement_title') or ''))}</td>"
@@ -317,7 +431,7 @@ def render_table(rows: list[dict[str, Any]]) -> str:
         )
     return (
         '<div class="table-wrap"><table><thead><tr>'
-        "<th>外部</th><th>年度</th><th>契約日</th><th>案件名</th><th>発注機関</th><th>受注者</th><th>落札額（円）</th><th>契約方式・落札方式</th>"
+        "<th>外部</th><th>調達案件番号</th><th>年度</th><th>契約日</th><th>案件名</th><th>発注機関</th><th>受注者</th><th>落札額（円）</th><th>契約方式・落札方式</th>"
         "</tr></thead><tbody>"
         + "".join(body)
         + "</tbody></table></div>"
@@ -376,6 +490,7 @@ def index(request: Request) -> HTMLResponse:
                 <div class="metric"><div>画面表示</div><div>{len(rows):,}件</div></div>
               </div>
               <p class="muted">画面表示は最新{SEARCH_RESULT_LIMIT:,}件までです。</p>
+              <p class="notice">{PORTAL_LINK_HELP}</p>
               <p><a class="button" href="/download.csv?{escape(query_string)}">表示結果をCSVでダウンロード</a></p>
               {render_table(rows)}
             </section>
