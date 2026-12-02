@@ -8,6 +8,7 @@ from html import escape
 import csv
 import io
 import os
+import re
 from typing import Any
 from urllib.parse import urlencode
 
@@ -18,7 +19,8 @@ from psycopg.rows import dict_row
 
 
 APP_TITLE = "政府調達検索β"
-PROCUREMENT_PORTAL_SEARCH_URL = "https://www.p-portal.go.jp/pps-web-biz/UAA01/OAA0101"
+GBIZ_INFO_URL = "https://info.gbiz.go.jp/hojin/ichiran"
+CORPORATION_NUMBER_RE = re.compile(r"^\d{13}$")
 SEARCH_RESULT_LIMIT = 100
 NO_SELECTION = "指定なし"
 CONSULTING_ALL = "すべて"
@@ -190,8 +192,37 @@ def yen_oku(value: Any) -> str:
     return f"{amount / 100_000_000:,.1f}億円"
 
 
-def portal_url(record_id: Any) -> str:
-    return PROCUREMENT_PORTAL_SEARCH_URL
+def google_search_url(*parts: Any) -> str:
+    query = " ".join(str(part).strip() for part in parts if str(part or "").strip())
+    return "https://www.google.com/search?" + urlencode({"q": query})
+
+
+def normalized_corporation_number(*candidates: Any) -> str:
+    for raw in candidates:
+        digits = re.sub(r"\D", "", str(raw or "").strip())
+        if CORPORATION_NUMBER_RE.fullmatch(digits):
+            return digits
+    return ""
+
+
+def gbiz_info_url(corporation_number: str) -> str:
+    return f"{GBIZ_INFO_URL}?hojinBango={corporation_number}"
+
+
+def external_links_cell(row: dict[str, Any]) -> str:
+    title = str(row.get("procurement_title") or "").strip()
+    body_name = str(row.get("ordering_body_name") or "").strip()
+    links: list[str] = []
+    if title or body_name:
+        href = escape(google_search_url(title, body_name), quote=True)
+        links.append(f'<a href="{href}" target="_blank" rel="noopener">Google</a>')
+    corp_no = normalized_corporation_number(row.get("corporation_number"), row.get("reference_id"))
+    if corp_no:
+        href = escape(gbiz_info_url(corp_no), quote=True)
+        links.append(f'<a href="{href}" target="_blank" rel="noopener">gBiz</a>')
+    if not links:
+        return "<td></td>"
+    return '<td class="ext-links">' + " ".join(links) + "</td>"
 
 
 def selected(value: str, current: str) -> str:
@@ -246,7 +277,8 @@ def search_results(params: dict[str, str]) -> tuple[dict[str, Any], list[dict[st
         f"""
         SELECT record_id, fiscal_year, contract_date, procurement_title,
                ordering_body_name, vendor_name_canonical, award_amount_yen,
-               bidding_method_name, consulting_categories
+               bidding_method_name, consulting_categories,
+               corporation_number, reference_id
         FROM procurements
         WHERE {predicate}
         ORDER BY contract_date DESC NULLS LAST
@@ -257,10 +289,10 @@ def search_results(params: dict[str, str]) -> tuple[dict[str, Any], list[dict[st
     return summary, rows
 
 
-PORTAL_LINK_HELP = (
-    "『外部』を押すと調達案件番号をコピーして調達ポータルの検索画面を新しいタブで開きます。"
-    "調達ポータル側の『調達案件番号』欄に貼り付けて検索してください"
-    "（公開期間が終了した過去の落札実績は、調達ポータル側の検索に表示されない場合があります）。"
+RESULTS_HELP = (
+    "『Google』で案件名＋発注機関のWeb検索（仕様書・関連資料など）、"
+    "『gBiz』で受注法人のGビズインフォページを新しいタブで開きます。"
+    "調達案件番号の『コピー』ボタンは必要に応じてご活用ください。"
 )
 
 PAGE_SCRIPT = """
@@ -319,18 +351,13 @@ PAGE_SCRIPT = """
       return;
     }
     copyText(itemNo).then(function () {
-      showToast("調達案件番号 " + itemNo + " をコピーしました。調達ポータルの『調達案件番号』欄に貼り付けて検索できます");
+      showToast("調達案件番号 " + itemNo + " をコピーしました");
     }).catch(function () {
       showToast("コピーできませんでした。調達案件番号 " + itemNo + " を手動でコピーしてください");
     });
   }
 
   document.addEventListener("click", function (event) {
-    var link = event.target.closest("a.js-portal-link");
-    if (link) {
-      copyProcurementItemNo(link.getAttribute("data-item-no") || "");
-      return;
-    }
     var button = event.target.closest("button.js-copy-item-no");
     if (button) {
       event.preventDefault();
@@ -368,6 +395,9 @@ def layout(content: str) -> str:
     th, td { border-bottom: 1px solid #e5eaf0; text-align: left; padding: 9px 8px; vertical-align: top; }
     th { background: #f0f4f8; position: sticky; top: 0; }
     .table-wrap { overflow-x: auto; }
+    .ext-links { white-space: nowrap; }
+    .ext-links a { margin-right: 8px; }
+    .ext-links a:last-child { margin-right: 0; }
     .item-no { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-variant-numeric: tabular-nums; }
     button.copy-btn { background: #fff; color: #1d4ed8; border: 1px solid #bfdbfe; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 600; line-height: 1.4; }
     button.copy-btn:hover { background: #eff6ff; }
@@ -415,10 +445,9 @@ def render_table(rows: list[dict[str, Any]]) -> str:
     for row in rows:
         award_amount = f"{int(row.get('award_amount_yen') or 0):,}"
         item_no = str(row.get("record_id") or "").strip()
-        safe_item_no = escape(item_no)
         body.append(
             "<tr>"
-            f'<td><a class="js-portal-link" href="{portal_url(row["record_id"])}" target="_blank" rel="noopener" data-item-no="{safe_item_no}">外部</a></td>'
+            f"{external_links_cell(row)}"
             f"{item_no_cell(item_no)}"
             f"<td>{escape(str(row.get('fiscal_year') or ''))}</td>"
             f"<td>{escape(str(row.get('contract_date') or ''))}</td>"
@@ -490,7 +519,7 @@ def index(request: Request) -> HTMLResponse:
                 <div class="metric"><div>画面表示</div><div>{len(rows):,}件</div></div>
               </div>
               <p class="muted">画面表示は最新{SEARCH_RESULT_LIMIT:,}件までです。</p>
-              <p class="notice">{PORTAL_LINK_HELP}</p>
+              <p class="notice">{RESULTS_HELP}</p>
               <p><a class="button" href="/download.csv?{escape(query_string)}">表示結果をCSVでダウンロード</a></p>
               {render_table(rows)}
             </section>
@@ -514,7 +543,7 @@ def download_csv(request: Request) -> StreamingResponse:
     _, rows = search_results(params)
     buffer = io.StringIO()
     writer = csv.writer(buffer)
-    writer.writerow(["record_id", "fiscal_year", "contract_date", "procurement_title", "ordering_body_name", "vendor_name_canonical", "award_amount_yen", "bidding_method_name", "consulting_categories"])
+    writer.writerow(["record_id", "fiscal_year", "contract_date", "procurement_title", "ordering_body_name", "vendor_name_canonical", "corporation_number", "award_amount_yen", "bidding_method_name", "consulting_categories"])
     for row in rows:
         writer.writerow([
             row.get("record_id"),
@@ -523,6 +552,7 @@ def download_csv(request: Request) -> StreamingResponse:
             row.get("procurement_title"),
             row.get("ordering_body_name"),
             row.get("vendor_name_canonical"),
+            normalized_corporation_number(row.get("corporation_number"), row.get("reference_id")),
             row.get("award_amount_yen"),
             row.get("bidding_method_name"),
             row.get("consulting_categories"),
