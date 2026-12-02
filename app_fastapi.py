@@ -289,10 +289,10 @@ def layout(content: str) -> str:
 <body>
 <header>
   <h1>{APP_TITLE}</h1>
-  <div>出典：調達ポータル　オープンソースデータを検索できます</div>
+  <div>出典：調達ポータル（<a href="https://www.p-portal.go.jp/" style="color:inherit">https://www.p-portal.go.jp/</a>）の落札実績オープンデータを加工して作成</div>
 </header>
 <main>{content}</main>
-<footer>© 2026 Government Procurement Search β project. 出典：調達ポータル。本サイトは非公式の研究用試作版です。</footer>
+<footer>© 2026 Government Procurement Search β project. 出典：調達ポータル（https://www.p-portal.go.jp/）を加工して作成（政府標準利用規約 第2.0版に準拠）。コンサル判定タグ・正規化社名等は本サイトが付与したもので、国が作成したものではありません。本サイトは非公式の研究用試作版です。</footer>
 </body>
 </html>"""
 

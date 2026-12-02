@@ -273,7 +273,7 @@ def show_footer() -> None:
     st.divider()
     st.caption(
         "© 2026 Government Procurement Search β project. "
-        "出典：調達ポータル。本サイトは非公式の研究用試作版です。"
+        "出典：調達ポータル（https://www.p-portal.go.jp/）を加工して作成。本サイトは非公式の研究用試作版です。"
     )
 
 
@@ -417,7 +417,7 @@ def fiscal_year_range() -> tuple[int, int] | None:
 
 require_database()
 st.title(APP_TITLE)
-st.caption("出典：調達ポータル　オープンソースデータを検索できます")
+st.caption("出典：調達ポータル（https://www.p-portal.go.jp/）の落札実績オープンデータを加工して作成")
 st.sidebar.caption("DB: Supabase PostgreSQL" if database_url() else "DB: Local DuckDB")
 
 requested_page = query_param("page")
@@ -870,7 +870,7 @@ else:
 
         ### データについて
 
-        - 出典：調達ポータル
+        - 出典：調達ポータル（https://www.p-portal.go.jp/）を加工して作成
         - 対象：調達ポータルで公開されている落札実績データをもとにした研究用データベース
         - 目的：政府調達における受注者、発注機関、省庁、契約方式の傾向を共同研究で確認すること
         - 注意：原データの更新、名寄せ、分類、重複判定には暫定処理を含みます
