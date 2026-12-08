@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, StreamingResponse
 import psycopg
+from psycopg import sql
 from psycopg.rows import dict_row
 
 
@@ -86,6 +87,11 @@ def database_schema() -> str:
     return os.getenv("DB_SCHEMA", "procurement").strip() or "procurement"
 
 
+def table_name(name: str = "procurements") -> str:
+    """Return a schema-qualified, safely quoted table name (e.g. "procurement"."procurements")."""
+    return sql.Identifier(database_schema(), name).as_string(None)
+
+
 @contextmanager
 def db_connection():
     connection = psycopg.connect(
@@ -96,8 +102,12 @@ def db_connection():
         row_factory=dict_row,
     )
     try:
+        # Do not rely on a session-level search_path: DATABASE_URL points to the
+        # Supabase transaction-mode pooler (port 6543), where consecutive
+        # statements may run on different server connections and session state
+        # set by an earlier statement is not guaranteed to carry over.
+        # All table references are schema-qualified instead (see table_name()).
         with connection.cursor() as cursor:
-            cursor.execute("SELECT set_config('search_path', %s, false)", (f"{database_schema()}, public",))
             cursor.execute("SET statement_timeout TO '30s'")
         yield connection
     finally:
@@ -136,13 +146,13 @@ class SearchOptions:
 
 
 def load_options() -> SearchOptions:
-    years = fetch_one("SELECT MIN(fiscal_year) AS lo, MAX(fiscal_year) AS hi FROM procurements WHERE analysis_included")
+    years = fetch_one(f"SELECT MIN(fiscal_year) AS lo, MAX(fiscal_year) AS hi FROM {table_name()} WHERE analysis_included")
     vendors = [
         row["vendor_name_canonical"]
         for row in fetch_all(
-            """
+            f"""
             SELECT vendor_name_canonical
-            FROM procurements
+            FROM {table_name()}
             WHERE analysis_included
               AND consulting_flag_broad
               AND COALESCE(vendor_name_canonical, '') <> ''
@@ -155,9 +165,9 @@ def load_options() -> SearchOptions:
     bodies = [
         row["ordering_body_name"]
         for row in fetch_all(
-            """
+            f"""
             SELECT ordering_body_name, MIN(ministry_name) AS ministry_name
-            FROM procurements
+            FROM {table_name()}
             WHERE analysis_included
               AND COALESCE(ordering_body_name, '') <> ''
             GROUP BY ordering_body_name
@@ -169,9 +179,9 @@ def load_options() -> SearchOptions:
     methods = [
         row["bidding_method_name"]
         for row in fetch_all(
-            """
+            f"""
             SELECT bidding_method_name
-            FROM procurements
+            FROM {table_name()}
             WHERE analysis_included
               AND COALESCE(bidding_method_name, '') <> ''
             GROUP BY bidding_method_name
@@ -270,7 +280,7 @@ def build_filters(params: dict[str, str]) -> tuple[str, list[Any]]:
 def search_results(params: dict[str, str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     predicate, values = build_filters(params)
     summary = fetch_one(
-        f"SELECT COUNT(*) AS n, COALESCE(SUM(award_amount_yen), 0) AS amount FROM procurements WHERE {predicate}",
+        f"SELECT COUNT(*) AS n, COALESCE(SUM(award_amount_yen), 0) AS amount FROM {table_name()} WHERE {predicate}",
         values,
     ) or {"n": 0, "amount": 0}
     rows = fetch_all(
@@ -279,7 +289,7 @@ def search_results(params: dict[str, str]) -> tuple[dict[str, Any], list[dict[st
                ordering_body_name, vendor_name_canonical, award_amount_yen,
                bidding_method_name, consulting_categories,
                corporation_number, reference_id
-        FROM procurements
+        FROM {table_name()}
         WHERE {predicate}
         ORDER BY contract_date DESC NULLS LAST
         LIMIT {SEARCH_RESULT_LIMIT}
@@ -503,8 +513,9 @@ def index(request: Request) -> HTMLResponse:
           <p class="muted">{escape(exc.__class__.__name__)}</p>
         </section>
         """
-        return HTMLResponse(layout(content), status_code=200)
+        return HTMLResponse(layout(content), status_code=503)
 
+    status_code = 200
     params = dict(request.query_params)
     content = form_html(options, params)
     if params.get("searched"):
@@ -525,6 +536,7 @@ def index(request: Request) -> HTMLResponse:
             </section>
             """
         except Exception as exc:
+            status_code = 503
             content += f"""
             <section class="card">
               <h2>検索中にエラーが発生しました</h2>
@@ -534,7 +546,7 @@ def index(request: Request) -> HTMLResponse:
             """
     else:
         content += '<section class="card"><p>検索条件を設定して「この条件で検索」を押してください。</p></section>'
-    return HTMLResponse(layout(content))
+    return HTMLResponse(layout(content), status_code=status_code)
 
 
 @app.get("/download.csv")
